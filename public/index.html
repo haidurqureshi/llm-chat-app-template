@@ -375,13 +375,21 @@
         buffer = lines.pop();
 
         for (const line of lines) {
-          if (!line.startsWith('data: ')) continue;
-          const data = line.slice(6).trim();
+          if (!line.startsWith('data:')) continue;
+          const data = line.slice(5).trim();
+          if (!data) continue;
           if (data === '[DONE]') { finished = true; break; }
           try {
-            full += JSON.parse(data)?.response ?? '';
-            botBubble.textContent = full;
-            scrollBottom();
+            const j = JSON.parse(data);
+            const token =
+              j.choices?.[0]?.delta?.content ?? // DeepSeek / OpenAI-style
+              j.response ??                     // older Llama-style
+              '';
+            if (token) {
+              full += token;
+              botBubble.textContent = full;
+              scrollBottom();
+            }
           } catch { /* skip non-JSON lines */ }
         }
       }
