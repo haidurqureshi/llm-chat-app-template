@@ -3,7 +3,8 @@
  * Cloudflare Workers AI — streaming SSE chat backend
  */
 
-const MODEL_ID = "@cf/meta/llama-3.1-8b-instruct-fp8";
+const MODEL_ID = "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
+const MAX_HISTORY = 20;
 
 // ✏️  Edit this to match your actual name, skills, and services
 const SYSTEM_PROMPT = `You are a friendly assistant on a personal portfolio website.
@@ -16,8 +17,7 @@ About the owner:
 - Services: Web application development, UI/UX design, technical consulting - mainly websites 
 - Availability: Open to new projects — typical lead time is 2–3 weeks but can be as quick as over-night
 - Pricing: Project-based; contact for a quote
-- Contact: enquires@haidurqureshi.com
-- Portfolio highlights: known.org.uk an online revision platform
+- Contact: info@haidurqureshi.com
  
 
 Rules:
@@ -53,17 +53,24 @@ export default {
 
 async function handleChat(request: Request, env: Env): Promise<Response> {
   try {
-    const { messages = [] }: { messages: { role: string; content: string }[] } =
+    const { messages: incoming = [] }: { messages: { role: string; content: string }[] } =
       await request.json();
 
-    // Prepend system prompt if not already present
-    if (!messages.some((m) => m.role === "system")) {
-      messages.unshift({ role: "system", content: SYSTEM_PROMPT });
-    }
+    // Never trust client-supplied system messages; keep only recent user/assistant turns
+    const history = incoming
+      .filter((m) => m.role === "user" || m.role === "assistant")
+      .slice(-MAX_HISTORY);
+
+    const messages = [{ role: "system", content: SYSTEM_PROMPT }, ...history];
 
     const stream = await env.AI.run(
       MODEL_ID,
-      { messages, max_tokens: 512, stream: true },
+      {
+        messages,
+        max_completion_tokens: 512,
+        reasoning_effort: "none", // fast replies, no hidden reasoning tokens
+        stream: true,
+      },
       {}
     );
 
