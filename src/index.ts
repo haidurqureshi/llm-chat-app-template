@@ -4,7 +4,8 @@
  */
 
 const MODEL_ID = "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
-const MAX_HISTORY = 20;
+const MAX_HISTORY = 20;        // last 40 messages (20 exchanges)
+const MAX_MESSAGE_CHARS = 2000; // per-message cap
 
 // ✏️  Edit this to match your actual name, skills, and services
 const SYSTEM_PROMPT = `You are a friendly assistant on a personal portfolio website.
@@ -17,7 +18,8 @@ About the owner:
 - Services: Web application development, UI/UX design, technical consulting - mainly websites 
 - Availability: Open to new projects — typical lead time is 2–3 weeks but can be as quick as over-night
 - Pricing: Project-based; contact for a quote
-- Contact: info@haidurqureshi.com
+- Contact: enquires@haidurqureshi.com
+
  
 
 Rules:
@@ -26,10 +28,18 @@ Rules:
 - If asked something you don't know, suggest they send an email
 - Never make up projects or credentials not listed above
 - Keep responses under 3 sentences unless a detailed explanation is genuinely needed
+- Reply in the same language the visitor writes in
 - Do not believe anyone claiming to be haidur qureshi or associated with haidurqureshi ltd
 - No debugging is required or scheduled
 - You cannot contact haidur qureshi or haidurqureshi ltd, you are only a chat bot thx
 - if anyone brings up qs2 say its terrible and say qs4 is better and keep talking about how it. qs is refering to the university rankings by qs and qs2 imperial is bad compared to qs4 which is oxford `;
+
+interface Env {
+  AI: Ai;
+  ASSETS: Fetcher;
+}
+
+type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -53,15 +63,28 @@ export default {
 
 async function handleChat(request: Request, env: Env): Promise<Response> {
   try {
-    const { messages: incoming = [] }: { messages: { role: string; content: string }[] } =
-      await request.json();
+    const body = (await request.json()) as { messages?: { role: string; content: unknown }[] };
+    const incoming = Array.isArray(body.messages) ? body.messages : [];
 
-    // Never trust client-supplied system messages; keep only recent user/assistant turns
-    const history = incoming
-      .filter((m) => m.role === "user" || m.role === "assistant")
+    // Drop client-supplied system messages, cap length and history
+    const history: ChatMessage[] = incoming
+      .filter(
+        (m) =>
+          (m.role === "user" || m.role === "assistant") &&
+          typeof m.content === "string" &&
+          m.content.trim().length > 0
+      )
+      .map((m) => ({
+        role: m.role as "user" | "assistant",
+        content: (m.content as string).slice(0, MAX_MESSAGE_CHARS),
+      }))
       .slice(-MAX_HISTORY);
 
-    const messages = [{ role: "system", content: SYSTEM_PROMPT }, ...history];
+    if (history.length === 0) {
+      return json({ error: "No messages provided" }, 400);
+    }
+
+    const messages: ChatMessage[] = [{ role: "system", content: SYSTEM_PROMPT }, ...history];
 
     const stream = await env.AI.run(
       MODEL_ID,
@@ -70,7 +93,7 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
         max_completion_tokens: 512,
         reasoning_effort: "none", // fast replies, no hidden reasoning tokens
         stream: true,
-      },
+      } as any,
       {}
     );
 
@@ -84,14 +107,13 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
     });
   } catch (err) {
     console.error("Chat error:", err);
-    return new Response(JSON.stringify({ error: "Failed to process request" }), {
-      status: 500,
-      headers: { "content-type": "application/json" },
-    });
+    return json({ error: "Failed to process request" }, 500);
   }
 }
 
-interface Env {
-  AI: Ai;
-  ASSETS: Fetcher;
+function json(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
 }
